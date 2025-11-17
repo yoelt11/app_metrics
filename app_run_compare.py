@@ -131,6 +131,30 @@ def load_curve(file_path, x_axis="epochs", y_axis="loss"):
 # Removed get_column_mapping - no longer needed with RunData objects
 # RunData objects have direct attributes for epochs, train_loss, l2_error, etc.
 
+def extract_model_name_from_filename(filename):
+    """
+    Extract model name from filename following pattern: {model_name}_id.pkl
+    Returns the model_name if pattern matches, otherwise returns empty string.
+    """
+    if not filename:
+        return ""
+    
+    # Remove .pkl extension
+    name_without_ext = filename.replace('.pkl', '')
+    
+    # Check if there's an underscore (pattern: model_name_id)
+    if '_' in name_without_ext:
+        # Split by underscore and take everything except the last part (which is the id)
+        parts = name_without_ext.split('_')
+        if len(parts) >= 2:
+            # Join all parts except the last one as the model name
+            # This handles cases like "model_name_v2_123" -> "model_name_v2"
+            model_name = '_'.join(parts[:-1])
+            return model_name
+    
+    # If pattern doesn't match, return empty string
+    return ""
+
 def create_file_group_table(files):
     """Create a table for assigning files to groups (list of lists format for Gradio)."""
     if not files:
@@ -140,7 +164,9 @@ def create_file_group_table(files):
     for i, file in enumerate(files):
         if file is not None:
             filename = Path(file.name).name
-            data.append([filename, ""])
+            # Infer group name from filename pattern: {model_name}_id.pkl
+            group_name = extract_model_name_from_filename(filename)
+            data.append([filename, group_name])
     
     return data
 
@@ -749,18 +775,6 @@ def plot_candle_chart(files, group_table, time_metric="wall_time", title="Candle
         ax.plot([x_pos, x_pos], [box_top, time_max], 'k-', linewidth=1.5)
         ax.plot([x_pos - width/4, x_pos + width/4], [time_min, time_min], 'k-', linewidth=1.5)
         ax.plot([x_pos - width/4, x_pos + width/4], [time_max, time_max], 'k-', linewidth=1.5)
-        
-        # Add scatter points for individual runs
-        # Add small jitter to x position for better visibility when multiple points overlap
-        if len(time_vals) > 1:
-            jitter_range = width / 6
-            x_jitter = np.linspace(-jitter_range/2, jitter_range/2, len(time_vals))
-            # Use deterministic jitter based on group index for reproducibility
-            np.random.seed(42 + idx)  # Different seed per group
-            np.random.shuffle(x_jitter)
-        else:
-            x_jitter = np.array([0])
-        ax.scatter(x_pos + x_jitter, time_vals, color=colors[idx], s=50, alpha=0.6, zorder=5, label='_nolegend_')
     
     # Styling
     ax.set_xlabel("Group", fontweight='medium')
@@ -976,7 +990,11 @@ with gr.Blocks(title="Curve Comparison App") as app:
         for i, file in enumerate(files):
             if file is not None:
                 filename = Path(file.name).name
+                # If group already exists, use it; otherwise infer from filename
                 group = existing_groups.get(filename, "")
+                if not group:
+                    # Try to infer group name from filename pattern
+                    group = extract_model_name_from_filename(filename)
                 data.append([filename, group])
         
         return data
